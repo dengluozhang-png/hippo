@@ -34,4 +34,4 @@ jobs:
           uv pip install scikit-learn
       - name: Run tests
         run: |
-          uv run pytest hippo/embedding/tests/ tests/ -v --tb=short
+          uv run pytest hippo/embedding/tests/ hippo/governance/tests/ tests/ -v --tb=short

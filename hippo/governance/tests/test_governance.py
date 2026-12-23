@@ -3,19 +3,12 @@
 import hashlib
 import json
 import os
-import sys
-import tempfile
 from pathlib import Path
 
 import pytest
 
-# 确保 import 路径
-gov_dir = str(Path(__file__).resolve().parent.parent)
-sys.path.insert(0, gov_dir)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "embedding"))
-
-import governance as gov_module
-from governance import Governance, Decision, StakeLevel
+import hippo.governance as gov_module
+from hippo.governance import StakeLevel
 
 
 @pytest.fixture

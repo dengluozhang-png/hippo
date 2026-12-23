@@ -7,6 +7,7 @@ Run: python3 -m pytest embedding/tests/ -v
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import tempfile
@@ -24,10 +25,13 @@ class MockEngine:
 
     def embed(self, text):
         vec = np.zeros(self.dim)
-        # NOTE: hash() is randomized per-process (PYTHONHASHSEED).
-        # For dim=8, collision probability is 1/8 per pair. Tests that
-        # rely on distinct vectors may flake ~12.5% of runs.
-        vec[hash(text) % self.dim] = 1.0
+        # Deterministic SHA-256 token hashing avoids PYTHONHASHSEED collisions
+        # and ensures overlapping terms (e.g. "hello" vs "hello world") score high.
+        tokens = text.lower().split() or [text.lower()]
+        for tok in tokens:
+            digest = hashlib.sha256(tok.encode("utf-8")).digest()
+            idx = int.from_bytes(digest[:4], "big") % self.dim
+            vec[idx] += 1.0
         norm = np.linalg.norm(vec)
         return vec / norm if norm > 0 else vec
 

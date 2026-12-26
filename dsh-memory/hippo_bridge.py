@@ -29,13 +29,17 @@ Memory schema per document (metadata JSON):
 """
 import io
 import json
+import math
 import os
 import sys
 
-# Force UTF-8 stdio on Windows so Chinese memory text survives the pipe.
-sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
-sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
+
+def _configure_utf8_stdio():
+    """Force UTF-8 stdio on Windows so Chinese memory text survives the pipe."""
+    sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8")
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
+
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -160,12 +164,74 @@ def execute(store, engine, cmd):
         return {"ok": True, "total": store.count(), "items": items}
 
     if op == "delete":
-        doc_id = int(cmd["id"])
-        ok = store.delete(doc_id)
-        return {"ok": bool(ok), "count": store.count()}
+        raw_id = cmd.get("id")
+        if raw_id is not None:
+            if isinstance(raw_id, bool) or not isinstance(raw_id, int):
+                return {"ok": False, "error": "id must be an integer"}
+            ok = store.delete(raw_id)
+            return {"ok": bool(ok), "deleted_id": raw_id if ok else None, "count": store.count()}
+
+        raw_query = cmd.get("query")
+        if not isinstance(raw_query, str) or not raw_query.strip():
+            return {"ok": False, "error": "delete requires integer id or non-empty string query"}
+        query = raw_query.strip()
+
+        raw_top_k = cmd.get("top_k", 5)
+        if isinstance(raw_top_k, bool) or not isinstance(raw_top_k, int) or raw_top_k < 1:
+            return {"ok": False, "error": "top_k must be a positive integer"}
+        top_k = max(2, raw_top_k)
+
+        raw_min_conf = cmd.get("min_confidence", 0.0)
+        if isinstance(raw_min_conf, bool) or not isinstance(raw_min_conf, (int, float)) or not math.isfinite(raw_min_conf):
+            return {"ok": False, "error": "min_confidence must be a finite number"}
+        min_conf = float(raw_min_conf)
+
+        raw_margin = cmd.get("ambiguity_margin", 0.15)
+        if (
+            isinstance(raw_margin, bool)
+            or not isinstance(raw_margin, (int, float))
+            or not math.isfinite(raw_margin)
+            or raw_margin < 0
+        ):
+            return {"ok": False, "error": "ambiguity_margin must be a finite non-negative number"}
+        margin = float(raw_margin)
+
+        docs = search_with_confidence(store, query, top_k=top_k, min_confidence=min_conf)
+        if not docs:
+            return {"ok": False, "error": "no matching memory found", "candidates": []}
+        if len(docs) > 1:
+            s0 = float(docs[0].score)
+            s1 = float(docs[1].score)
+            if not math.isfinite(s0) or not math.isfinite(s1):
+                return {
+                    "ok": False,
+                    "ambiguous": True,
+                    "error": "Non-finite candidate scores; pass explicit integer id to confirm deletion",
+                    "candidates": [_doc_to_json(d) for d in docs],
+                }
+            gap = abs(s0 - s1)
+            scale = max(abs(s0), abs(s1), 1.0)
+            rel_gap = gap / scale
+            if gap <= margin or (margin > 0 and rel_gap <= margin):
+                return {
+                    "ok": False,
+                    "ambiguous": True,
+                    "error": (
+                        f"{len(docs)} candidate memories have close scores "
+                        f"(gap={gap:.4f}, rel_gap={rel_gap:.4f}, margin<={margin}); "
+                        "pass explicit integer id to confirm deletion"
+                    ),
+                    "candidates": [_doc_to_json(d) for d in docs],
+                }
+        target_id = docs[0].id
+        ok = store.delete(target_id)
+        return {"ok": bool(ok), "deleted_id": target_id if ok else None, "count": store.count()}
 
     if op == "update":
-        doc_id = int(cmd["id"])
+        raw_id = cmd.get("id")
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int):
+            return {"ok": False, "error": "id must be an integer"}
+        doc_id = raw_id
         meta = store.get_metadata(doc_id)
         if meta is None:
             return {"ok": False, "error": f"doc {doc_id} not found"}
@@ -239,6 +305,7 @@ def one_shot():
 
 
 if __name__ == "__main__":
+    _configure_utf8_stdio()
     if "--serve" in sys.argv:
         try:
             serve()

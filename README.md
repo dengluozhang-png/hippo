@@ -268,9 +268,17 @@ from hippo.embedding import VectorStore
 
 - **v0.3**: ANN index + Chinese tokenizer + hybrid RRF + sparse default ✅
 - **v0.3.2**: SafetyGuard CN L1 fix + path unification + eval toolkit ✅
-- **v0.4**: Built-in embedding models (bge-small-zh 5ms sweet spot), reranker, real-time routing (<10ms)
+- **v0.4.0**: Packaged `hippo.governance`, cold-start approval cache fix, full 64-hex cross-day SHA-256 audit chain + `verify_chain()`, and semantic-delete ambiguity guard ✅ *(see migration note below)*
 - **v0.5**: Agent memory layer (embedding-backed episodic memory) — [Design Doc](docs/V05_AGENT_MEMORY_DESIGN.md)
 - **v0.6**: Multi-shard support (>2 devices), speculative decoding
+
+### Breaking Changes & Audit Migration (`v0.4.0`)
+
+- **Import path**: The top-level `governance/` package has been moved into the wheel under **`hippo.governance`**. Update callers from `from governance import Governance` to `from hippo.governance import Governance`.
+- **Audit chain format (64-hex cross-day)**: `hippo.governance` now writes full 64-character SHA-256 hashes chained across days instead of per-day truncated 16-hex hashes starting at `"0" * 16`.
+  - **Migration**: Start new deployments on a **fresh `audit_dir`** (keep existing v0.3.x 16-hex logs archived read-only). Running `verify_chain()` against legacy 16-hex logs returns `(False, "...: missing or non-64-hex prev_hash")`, and appending new entries does not migrate prior lines.
+  - **Corrupt tail behavior**: If the latest audit file tail is corrupted, `_last_hash_in_dir()` falls back to the last valid hash from an older matching-format file (or `GENESIS_HASH`). `verify_chain()` continues reporting `False` — subsequent appends do not repair a broken chain.
+  - **Tamper-evident boundary**: Local SHA-256 chaining detects accidental corruption, truncation, or single-line edits, not a same-UID attacker that rewrites the entire directory and recomputes every hash.
 
 ## Evaluation Toolkit
 

@@ -164,6 +164,9 @@ def execute(store, engine, cmd):
         return {"ok": True, "total": store.count(), "items": items}
 
     if op == "delete":
+        # Ambiguity-only guard: explicit integer `id` deletes directly; semantic `query`
+        # deletes immediately when only 1 candidate matches, and returns candidates without
+        # deleting when top matches fall within `ambiguity_margin`.
         raw_id = cmd.get("id")
         if raw_id is not None:
             if isinstance(raw_id, bool) or not isinstance(raw_id, int):

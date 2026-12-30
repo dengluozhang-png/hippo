@@ -96,16 +96,35 @@ class VectorStore:
         # worker threads, matching the behavior of the previous short-lived
         # connection model (each add() opened its own connection in its caller
         # thread).
-        self._conn: Optional[sqlite3.Connection] = sqlite3.connect(
-            self.db_path, check_same_thread=False
+        self._is_file_backed = (
+            bool(self.db_path)
+            and self.db_path != ":memory:"
+            and not self.db_path.startswith("file::memory:")
+            and "mode=memory" not in self.db_path
         )
+        self._conn: Optional[sqlite3.Connection] = sqlite3.connect(
+            self.db_path, timeout=5.0, check_same_thread=False
+        )
+        try:
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            if self._is_file_backed:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA synchronous=NORMAL")
+        except Exception:
+            self._conn.close()
+            self._conn = None
+            raise
+        if self._is_file_backed:
+            self._restrict_db_permissions()
         # Guards every write path so concurrent add()/delete()/update() calls
-        # from multiple threads serialize at the Python level. Reads are not
-        # locked because SQLite's MVCC + serialized isolation handles them
-        # safely; only writes need explicit coordination since the Python-side
-        # _entries list and _entry_map must stay in sync with the DB.
+        # from multiple threads serialize at the Python level. Note: WAL mode
+        # prevents cross-process "database is locked" errors, but Python-side
+        # _entries / _entry_map / _bm25 caches are NOT auto-refreshed across
+        # separate processes (reopen VectorStore to observe peer writes).
         self._lock = threading.Lock()
         self._init_db()
+        if self._is_file_backed:
+            self._restrict_db_permissions()
         self._load_all()
 
         # BM25 for hybrid/sparse modes
@@ -129,6 +148,24 @@ class VectorStore:
                     UserWarning,
                     stacklevel=2,
                 )
+
+    def _restrict_db_permissions(self) -> None:
+        """Best-effort 0o600 permissions on SQLite DB and WAL/SHM sidecars (POSIX only)."""
+        if os.name != "posix":
+            return
+        import stat
+
+        for path in (self.db_path, f"{self.db_path}-wal", f"{self.db_path}-shm"):
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                continue
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
 
     @property
     def engine(self):

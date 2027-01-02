@@ -51,6 +51,7 @@ dev = [
 ]
 eval = [
     "scipy>=1.10",
+    "scikit-learn>=1.3",
 ]
 all = ["hippo-llm[embedding,api,web,eval]"]
 

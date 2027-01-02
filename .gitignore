@@ -15,3 +15,5 @@ README_NEW.md
 .env.*
 *.key
 *.pem
+
+.coverage

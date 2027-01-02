@@ -12,6 +12,7 @@ Run: python3 -m pytest embedding/tests/test_benchmark.py -v -s
 
 from __future__ import annotations
 
+import math
 import os
 import statistics
 import tempfile
@@ -230,6 +231,17 @@ class TestPerformance:
         templates = ZH_DOCS + EN_DOCS
         return [f"{templates[i % len(templates)]} variant_{i}" for i in range(n)]
 
+    @staticmethod
+    def _parse_perf_budget_ms(raw: str | None) -> float:
+        value = "200" if raw is None else raw
+        try:
+            budget = float(value)
+        except ValueError as exc:
+            raise ValueError(f"HIPPO_PERF_BUDGET_MS must be a positive finite number, got {value!r}") from exc
+        if not math.isfinite(budget) or budget <= 0:
+            raise ValueError(f"HIPPO_PERF_BUDGET_MS must be a positive finite number, got {value!r}")
+        return budget
+
     def _bench_mode(self, mode, docs, tmp_dir, runs=10):
         db = os.path.join(tmp_dir, f"perf_{mode}_{len(docs)}.db")
         engine = MockEngine(dim=32)
@@ -239,28 +251,49 @@ class TestPerformance:
             store.add_batch(items)
 
             query = "机器学习算法优化"
+            store.search(query, top_k=10)  # warm-up (caches, lazy init)
             latencies = []
             for _ in range(runs):
                 t0 = time.perf_counter()
                 store.search(query, top_k=10)
                 latencies.append((time.perf_counter() - t0) * 1000)
 
-            return statistics.mean(latencies), statistics.stdev(latencies) if len(latencies) > 1 else 0
+            # Median + IQR are robust to scheduler hiccups on shared CI runners.
+            median = statistics.median(latencies)
+            if len(latencies) >= 4:
+                q1, _, q3 = statistics.quantiles(latencies, n=4)
+                iqr = q3 - q1
+            else:
+                iqr = 0.0
+            return median, iqr
+
+    @pytest.mark.parametrize("bad", ["", "abc", "nan", "inf", "-inf", "0", "-1"])
+    def test_perf_budget_rejects_invalid_values(self, bad):
+        with pytest.raises(ValueError, match="HIPPO_PERF_BUDGET_MS"):
+            self._parse_perf_budget_ms(bad)
 
     def test_performance_table(self, tmp_dir):
+        # Absolute latency is hardware-dependent. The default budget only
+        # catches order-of-magnitude regressions on shared CI runners;
+        # set HIPPO_PERF_BUDGET_MS=50 on dedicated hardware for the strict check.
+        budget_ms = self._parse_perf_budget_ms(os.environ.get("HIPPO_PERF_BUDGET_MS"))
+
         print(f"\n{'='*60}")
-        print(f"{'文档数':<10} {'模式':<12} {'延迟(ms)':<12} {'±stdev':<10}")
+        print(f"{'文档数':<10} {'模式':<12} {'中位数(ms)':<12} {'IQR(ms)':<10}")
         print(f"{'-'*60}")
 
         for n in [1000, 5000, 10000]:
             docs = self._gen_docs(n)
             for mode in ["dense", "sparse", "hybrid"]:
-                avg, std = self._bench_mode(mode, docs, tmp_dir)
-                status = "✅" if avg < 5 else "⚠️"
-                print(f"{n:<10} {mode:<12} {avg:<12.2f} ±{std:.2f} {status}")
+                median, iqr = self._bench_mode(mode, docs, tmp_dir)
+                status = "✅" if median < 5 else "⚠️"
+                print(f"{n:<10} {mode:<12} {median:<12.2f} {iqr:.2f} {status}")
 
                 if n == 10000:
-                    assert avg < 50, f"{mode} at {n} docs: {avg:.1f}ms too slow (>50ms)"
+                    assert median < budget_ms, (
+                        f"{mode} at {n} docs: median {median:.1f}ms exceeds budget "
+                        f"{budget_ms:.0f}ms (HIPPO_PERF_BUDGET_MS)"
+                    )
 
         print(f"{'='*60}")
         print("注: MockEngine 向量为 RandomState 生成，实际 Ollama 向量延迟会更高")

@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -17,8 +20,11 @@ jobs:
   test:
     strategy:
       matrix:
-        python-version: ["3.11", "3.14"]
-        os: [macos-latest]
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python-version: "3.12"
       fail-fast: false
     runs-on: ${{ matrix.os }}
     steps:
@@ -33,5 +39,10 @@ jobs:
           uv pip install -e ".[dev,eval]"
           uv pip install scikit-learn
       - name: Run tests
+        if: "!(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12')"
         run: |
           uv run pytest hippo/embedding/tests/ hippo/governance/tests/ tests/ test_acceleration.py -v --tb=short
+      - name: Run tests with coverage gate
+        if: "matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'"
+        run: |
+          uv run pytest hippo/embedding/tests/ hippo/governance/tests/ tests/ test_acceleration.py --cov=hippo --cov-fail-under=75 -v --tb=short

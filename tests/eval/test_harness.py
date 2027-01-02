@@ -64,7 +64,44 @@ def test_main_prints_help_without_command(monkeypatch, capsys):
     assert "Evaluation harness" in capsys.readouterr().out
 
 
+def test_run_fusion_with_existing_ref_file(tmp_path):
+    ref = tmp_path / "ref.txt"
+    ref.write_text("Pipeline parallelism splits layers across devices.", encoding="utf-8")
+    out = harness.run_fusion("Pipeline parallelism splits layers across devices.", ref_file=str(ref))
+    assert "verdict" in out
+
+
+def test_run_full_with_results_file(tmp_path):
+    agents = [
+        {"name": "a", "results": [
+            _task("t1", "a", True, tokens_used=100, steps=3, time_seconds=1.0),
+            _task("t2", "a", False, tokens_used=200, steps=5, time_seconds=2.0),
+        ]},
+    ]
+    rf = _write_results(tmp_path / "r.json", agents)
+    out = harness.run_full("some text", results_file=rf)
+    assert "fusion" in out and "matrix" in out
+    assert "a" in out["matrix"]["scores"]
+
+
+def test_main_matrix_and_full_output_json(tmp_path, monkeypatch, capsys):
+    agents = [
+        {"name": "a", "results": [_task("t1", "a", True, tokens_used=50, steps=2, time_seconds=0.5)]},
+    ]
+    rf = _write_results(tmp_path / "r.json", agents)
+
+    monkeypatch.setattr("sys.argv", ["harness", "matrix", "--results", rf])
+    harness.main()
+    assert "scores" in json.loads(capsys.readouterr().out)
+
+    monkeypatch.setattr("sys.argv", ["harness", "full", "--text", "hello", "--results", rf])
+    harness.main()
+    parsed = json.loads(capsys.readouterr().out)
+    assert "fusion" in parsed and "matrix" in parsed
+
+
 def test_main_fusion_outputs_json(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["harness", "fusion", "--text", "hello world"])
     harness.main()
     assert "verdict" in json.loads(capsys.readouterr().out)
+

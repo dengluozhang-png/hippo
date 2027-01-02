@@ -26,6 +26,8 @@ EN_STOPWORDS = frozenset({
     "it", "its", "this", "that", "these", "those", "i", "you", "he",
     "she", "we", "they", "me", "him", "her", "us", "them", "my", "your",
     "his", "our", "their",
+    # interrogatives: pure function words in queries ("what is X", "how to Y")
+    "what", "who", "whom", "whose", "why", "when", "where", "which", "how",
 })
 
 ZH_STOPWORDS = frozenset({

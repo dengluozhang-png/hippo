@@ -37,7 +37,6 @@ jobs:
         run: |
           uv venv
           uv pip install -e ".[dev,eval]"
-          uv pip install scikit-learn
       - name: Run tests
         if: "!(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12')"
         run: |

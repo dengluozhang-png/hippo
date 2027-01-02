@@ -2,15 +2,11 @@
 Tests for reasoning_path_impact.py + review_depth_ladder.py
 熔炉#111 卡193 + 熔炉#112 卡198 / ADR-356 + ADR-357
 """
-import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from reasoning_path_impact import (
+from hippo.embedding.reasoning_path_impact import (
     ReasoningMode, ReasoningDepth, EvalResult,
     RPIAReport, CategoryBreakdown, compute_breakdown, run_rpia,
 )
-from review_depth_ladder import (
+from hippo.embedding.review_depth_ladder import (
     ReviewLevel, classify_task, ReviewRecord, LeverageTracker,
 )
 
